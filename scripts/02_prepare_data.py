@@ -173,6 +173,7 @@ def build_qa_data(cfg: dict) -> None:
     print(f"  {len(ds):,} rows")
 
     keep_types = set(dc["keep_types"])
+    keep_sources = set(dc.get("keep_sources", []))
     min_q, min_a = dc["min_question_words"], dc["min_answer_words"]
 
     rows: list[dict] = []
@@ -184,16 +185,16 @@ def build_qa_data(cfg: dict) -> None:
             continue
         question = str(convo[0]["value"]).strip()
         answer = str(convo[1]["value"]).strip()
-        # Guards against the ~30 degenerate rows whose answer is "No" or a bare
-        # option letter - they teach the model to be terse, not to explain.
         if len(question.split()) < min_q or len(answer.split()) < min_a:
+            continue
+        source = str(row["id"]).split(",")[0]
+        if keep_sources and source not in keep_sources:
             continue
         rows.append({
             "instruction": question,
             "output": answer,
             "type": row["type"],
-            # e.g. "PubMedQA,1234" -> "PubMedQA", so a split can be traced.
-            "source": str(row["id"]).split(",")[0],
+            "source": source,
         })
 
     qa = pd.DataFrame(rows).drop_duplicates(subset=["instruction"])

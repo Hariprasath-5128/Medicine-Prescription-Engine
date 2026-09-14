@@ -11,7 +11,6 @@ paths:
   chroma: data/chroma
 
 evidence:
-  # Copied from C:/Projects/SERA/data/chroma - see scripts/00_setup_evidence_db.py
   collection: raw_chunks
   # MUST match the model SERA used to build the index; a mismatch silently
   # returns garbage neighbours rather than erroring.
@@ -59,15 +58,17 @@ qa_model:
   dataset:
     name: TsinghuaC3I/UltraMedical
     split: train
-    # Exam / Open-End / Literature. Exam rows are USMLE-style vignettes whose
-    # answer is a bare letter, which teaches nothing about explaining medicine -
-    # so default to the two prose types.
-    keep_types: [Open-End, Literature]
+    # experiment/pubmed-only branch: Literature type only (PubMedQA rows are
+    # all Literature). Open-End includes ChatDoctor, MedInstruct etc which we
+    # are deliberately excluding here.
+    keep_types: [Literature]
+    # Source filter — only keep rows whose id prefix matches PubMedQA.
+    # Remove this key (or set to []) to restore multi-source behaviour.
+    keep_sources: [PubMedQA]
     # Drop the ~30 degenerate rows (one-word answers like "No").
     min_question_words: 5
     min_answer_words: 10
-    # 0 = use everything kept (178,066). The trainer measures throughput and
-    # subsamples to fit `budget_hours`, so leaving this at 0 is safe.
+    # 0 = use all PubMedQA rows (~11k after filter + dedup).
     max_rows: 0
     val_fraction: 0.02
 
@@ -78,21 +79,49 @@ qa_model:
     per_device_train_batch_size: 1
     gradient_accumulation_steps: 16
     gradient_checkpointing: true
-    num_train_epochs: 2
+    # experiment/pubmed-only: 3 epochs on ~10.8k rows (~2k optimiser steps).
+    # Enough to test the single-source hypothesis without overfitting.
+    num_train_epochs: 3
     learning_rate: 1.0e-4
     lr_scheduler_type: cosine
     warmup_ratio: 0.03
     optim: paged_adamw_8bit   # paged optimiser survives VRAM spikes
     bf16: true
-    # NEFTune adds uniform noise to input embeddings during training. It costs
-    # no memory and reliably improves instruction-following quality.
     neftune_noise_alpha: 5
     logging_steps: 25
     save_strategy: epoch
-    output_dir: artifacts/qa-dora
-    # Wall-clock ceiling for the QDoRA stage. With ~1 day total, the split is
-    # roughly: recommender 3 h, QA 14 h, evaluation + serving the remainder.
-    budget_hours: 14.0
+    # Separate dir so the multi-source adapter is not overwritten.
+    output_dir: artifacts/qa-dora-pubmed
+    # 10 h ceiling: 3 epochs on ~10.8k rows should finish in ~6-8 h.
+    budget_hours: 10.0
+
+  # Adapter folded into the base weights by scripts/08_merge_qa_adapter.py.
+  # Used automatically when present, and it is worth ~20x: PEFT cannot fold a
+  # DoRA magnitude term into a 4-bit base, so an unmerged adapter recomputes it
+  # per token, per projection, per layer.
+  #
+  # RTX 5070 Ti, 749-token prompt, greedy, measured after a warmup pass:
+  #   unmerged base + DoRA   TTFT 1.29 s   decode  1.19 tok/s
+  #   merged, then 4-bit     TTFT 0.33 s   decode 24.0  tok/s
+  merged_dir: artifacts/qa-merged-pubmed
+
+  # --- inference (src/models/qa.py) ----------------------------------------
+  # Serving reuses load_in_4bit above: ~5.5 GB for the 8B, which leaves room
+  # for the recommender (1.4 GB) on the same 12 GB card. bge-m3 stays on CPU.
+  generate:
+    max_new_tokens: 512
+    # Low but non-zero. Greedy decoding on a lightly-tuned adapter loops on
+    # medical boilerplate; 0.3 breaks the loop without inventing much.
+    temperature: 0.3
+    top_p: 0.9
+    # Per-excerpt truncation, and the lever that keeps the prompt inside the
+    # 1024 tokens the adapter was trained at. Measured end to end at 900 chars
+    # with the default 5 chunks: cough 810, neuropathic pain 808, depression
+    # 1012 tokens. The worst case is at the ceiling, so raising this - or
+    # evidence.top_k - pushes prompts past anything the adapter saw. The base
+    # model accepts 8192 and will not error; it is simply untuned out there.
+    # Drop to ~700 if you raise top_k.
+    max_evidence_chars: 900
 
 # ---------------------------------------------------------------------------
 # Stage 2: drug-condition recommender (trained on REAL, varied data)
@@ -120,10 +149,10 @@ recommender:
   # fits 12 GB with headroom. On a 4 GB card pass --batch-size 4 --fp16.
   batch_size: 16
   gradient_accumulation_steps: 1
-  epochs: 5
+  epochs: 10
   # Wall-clock ceiling. The script measures real throughput and subsamples if
   # the full run would not fit - see src/utils/budget.py.
-  budget_hours: 3.0
+  budget_hours: 5.0
   # 1e-5 for large: the 2e-5 that suits a base model destabilises 340M params.
   learning_rate: 1.0e-5
 
