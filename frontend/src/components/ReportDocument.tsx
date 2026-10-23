@@ -4,6 +4,7 @@ import { Printer, X } from "lucide-react";
 import * as React from "react";
 import { Button } from "@/components/ui/primitives";
 import { percent, type Recommendation } from "@/lib/utils";
+import { HighlightLegend, HighlightedText, queryTerms } from "@/lib/highlight";
 
 /**
  * Printable clinical report.
@@ -15,11 +16,21 @@ import { percent, type Recommendation } from "@/lib/utils";
  */
 export function ReportDocument({
   data,
+  variant = "full",
   onClose,
 }: {
   data: Recommendation;
+  variant?: "full" | "short";
   onClose: () => void;
 }) {
+  const terms = React.useMemo(() => {
+    return queryTerms(
+      data.query,
+      data.condition,
+      data.drugs.map((d) => d.name).join(" ")
+    );
+  }, [data]);
+
   const generated = React.useMemo(
     () =>
       new Date().toLocaleString(undefined, {
@@ -78,14 +89,16 @@ export function ReportDocument({
             </div>
           </header>
 
-          <section className="mt-6">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
-              Presenting description
-            </h2>
-            <p className="mt-2 border-l-2 border-[var(--border-strong)] pl-3 text-[13px] leading-relaxed text-[var(--text)]">
-              {data.query}
-            </p>
-          </section>
+          {variant === "full" && (
+            <section className="mt-6">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
+                Presenting description
+              </h2>
+              <p className="mt-2 border-l-2 border-[var(--border-strong)] pl-3 text-[13px] leading-relaxed text-[var(--text)]">
+                {data.query}
+              </p>
+            </section>
+          )}
 
           {data.red_flag && (
             <section className="mt-5 rounded border-2 border-[var(--danger)] bg-[var(--danger-soft)] p-3">
@@ -100,33 +113,35 @@ export function ReportDocument({
             </section>
           )}
 
-          <section className="mt-6">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
-              Model assessment
-            </h2>
-            <table className="mt-2 w-full border-collapse text-[13px]">
-              <tbody>
-                <tr className="border-b border-[var(--border)]">
-                  <td className="py-2 pr-4 font-medium text-[var(--text-muted)]">
-                    Most likely condition
-                  </td>
-                  <td className="py-2 font-semibold text-[var(--text)]">{data.condition}</td>
-                  <td className="w-24 py-2 text-right tabular-nums text-[var(--text-muted)]">
-                    {percent(data.condition_confidence)}
-                  </td>
-                </tr>
-                {data.alternatives.map((alt) => (
-                  <tr key={alt.name} className="border-b border-[var(--border)]">
-                    <td className="py-2 pr-4 text-[var(--text-subtle)]">Differential</td>
-                    <td className="py-2 text-[var(--text-muted)]">{alt.name}</td>
-                    <td className="py-2 text-right tabular-nums text-[var(--text-subtle)]">
-                      {percent(alt.score)}
+          {variant === "full" && (
+            <section className="mt-6">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
+                Model assessment
+              </h2>
+              <table className="mt-2 w-full border-collapse text-[13px]">
+                <tbody>
+                  <tr className="border-b border-[var(--border)]">
+                    <td className="py-2 pr-4 font-medium text-[var(--text-muted)]">
+                      Most likely condition
+                    </td>
+                    <td className="py-2 font-semibold text-[var(--text)]">{data.condition}</td>
+                    <td className="w-24 py-2 text-right tabular-nums text-[var(--text-muted)]">
+                      {percent(data.condition_confidence)}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+                  {data.alternatives.map((alt) => (
+                    <tr key={alt.name} className="border-b border-[var(--border)]">
+                      <td className="py-2 pr-4 text-[var(--text-subtle)]">Differential</td>
+                      <td className="py-2 text-[var(--text-muted)]">{alt.name}</td>
+                      <td className="py-2 text-right tabular-nums text-[var(--text-subtle)]">
+                        {percent(alt.score)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
 
           <section className="mt-6">
             <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
@@ -160,40 +175,61 @@ export function ReportDocument({
             </table>
           </section>
 
-          <section className="mt-6">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
-              Supporting evidence
-            </h2>
-            {data.grounded ? (
-              <ol className="mt-2 space-y-3">
-                {data.evidence.map((ev, i) => (
-                  <li key={ev.chunk_id} className="break-inside-avoid text-[12px]">
-                    <p className="font-semibold capitalize text-[var(--text)]">
-                      [{i + 1}] {ev.question_focus || ev.document_id}
-                      {ev.section && (
-                        <span className="font-normal text-[var(--text-muted)]">
-                          {" "}
-                          — {ev.section.toLowerCase()}
-                        </span>
-                      )}
-                    </p>
-                    <blockquote className="mt-1 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
-                      {ev.text}
-                    </blockquote>
-                    <p className="mt-1 text-[10px] text-[var(--text-subtle)]">
-                      relevance {ev.relevance} · chunk {ev.chunk_id}
-                      {ev.source_url && <> · {ev.source_url}</>}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="mt-2 text-[13px] text-[var(--text-muted)]">
-                No indexed source passed the relevance threshold. This assessment is
-                <strong> unverified</strong> and should be treated as a hypothesis only.
+          {variant === "full" && data.explanation?.trim() && (
+            <section className="mt-6">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
+                Narrative summary
+              </h2>
+              <p className="mt-1 text-[11px] italic text-[var(--text-subtle)]">
+                Generated by the fine-tuned QA model from the excerpts below.
+                Bracketed numbers refer to those excerpts. Not independently
+                verified.
               </p>
-            )}
-          </section>
+              <div className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--text)]">
+                {data.explanation.trim()}
+              </div>
+            </section>
+          )}
+
+          {variant === "full" && (
+            <section className="mt-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-subtle)]">
+                  Supporting evidence
+                </h2>
+                {data.grounded && <HighlightLegend />}
+              </div>
+              {data.grounded ? (
+                <ol className="mt-2 space-y-3">
+                  {data.evidence.map((ev, i) => (
+                    <li key={ev.chunk_id} className="break-inside-avoid text-[12px]">
+                      <p className="font-semibold capitalize text-[var(--text)]">
+                        [{i + 1}] {ev.question_focus || ev.document_id}
+                        {ev.section && (
+                          <span className="font-normal text-[var(--text-muted)]">
+                            {" "}
+                            — {ev.section.toLowerCase()}
+                          </span>
+                        )}
+                      </p>
+                      <blockquote className="mt-1 border-l-2 border-[var(--border-strong)] pl-2.5 leading-relaxed text-[var(--text-muted)]">
+                        <HighlightedText text={ev.text} terms={terms} />
+                      </blockquote>
+                      <p className="mt-1 text-[10px] text-[var(--text-subtle)]">
+                        relevance {ev.relevance} · chunk {ev.chunk_id}
+                        {ev.source_url && <> · {ev.source_url}</>}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-2 text-[13px] text-[var(--text-muted)]">
+                  No indexed source passed the relevance threshold. This assessment is
+                  <strong> unverified</strong> and should be treated as a hypothesis only.
+                </p>
+              )}
+            </section>
+          )}
 
           <footer className="mt-8 border-t border-[var(--border-strong)] pt-3">
             <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">

@@ -65,7 +65,10 @@ export default function PrescriptionPage() {
       const res = await fetch(`${API_BASE}/recommend`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: query, top_k_drugs: 5 }),
+        // explain: this page's output is a printed report a clinician reads
+        // away from the app, so the narrative is worth the extra seconds here
+        // even though /recommend leaves it off by default.
+        body: JSON.stringify({ text: query, top_k_drugs: 5, explain: true }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail ?? `request failed (${res.status})`);
@@ -79,7 +82,7 @@ export default function PrescriptionPage() {
   }, [text]);
 
   return (
-    <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">
+    <div className="mx-auto w-full max-w-5xl flex-1 overflow-y-auto px-4 py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)]">
           Generate a prescription
@@ -239,7 +242,7 @@ export default function PrescriptionPage() {
       )}
 
       {showReport && active && (
-        <ReportDocument data={active} onClose={() => setShowReport(false)} />
+        <ReportDocument data={active} variant="short" onClose={() => setShowReport(false)} />
       )}
     </div>
   );

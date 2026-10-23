@@ -66,8 +66,22 @@ export const prescriptionAdapter: ChatModelAdapter = {
     });
 
     if (!response.ok || !response.body) {
-      const detail = await response.text().catch(() => response.statusText);
-      throw new Error(`Backend returned ${response.status}: ${detail}`);
+      // FastAPI puts the human-readable reason in `detail`; showing the raw
+      // JSON envelope instead makes an ordinary validation message look like a
+      // crash.
+      const raw = await response.text().catch(() => "");
+      let detail = raw || response.statusText;
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.detail === "string") detail = parsed.detail;
+      } catch {
+        // Not JSON - a proxy error page or a dropped connection. Keep the text.
+      }
+      throw new Error(
+        response.status === 503
+          ? `${detail}` // model not loaded yet; the message already explains
+          : `${detail} (HTTP ${response.status})`,
+      );
     }
 
     const reader = response.body.getReader();

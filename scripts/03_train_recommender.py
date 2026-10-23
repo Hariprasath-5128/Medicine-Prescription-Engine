@@ -113,9 +113,20 @@ def evaluate(model, loader, device, drugs: list[str], k_values=(1, 3, 5)) -> dic
 
     from sklearn.metrics import f1_score
 
+    # Average over the classes present in the GOLD labels, not over gold u pred.
+    # Without `labels=`, sklearn adds every class the model predicted but that
+    # never occurs in this split, each contributing F1 = 0 and dragging the mean
+    # down. That makes the score depend on the checkpoint's label space rather
+    # than its skill: v1 (90 labels) predicted 6 such dead classes on this test
+    # set and scored 0.7421 instead of 0.7957 for it, while v2 (83 labels, no
+    # dead classes) was unaffected - so the two were not measuring the same
+    # thing. Those wasted predictions are already penalised as false negatives
+    # for the true class; counting them again as zero-F1 classes is double
+    # counting.
     metrics = {
         "condition_accuracy": round(correct / max(total, 1), 4),
         "condition_macro_f1": round(f1_score(golds, preds, average="macro",
+                                             labels=sorted(set(golds)),
                                              zero_division=0), 4),
     }
     for k in k_values:

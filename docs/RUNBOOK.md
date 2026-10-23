@@ -224,25 +224,79 @@ Reporting that honestly is the point.
 
 ---
 
-## Steps 6/7 - Serve
+## Step 6 - Fetch the QA base model (serving machine only)
+
+```bash
+python scripts/06_fetch_qa_base.py --check      # is it already cached?
+python scripts/06_fetch_qa_base.py              # ~16 GB, resumable
+```
+
+`artifacts/qa-dora/` is 170 MB of DoRA deltas. The 16 GB base they attach to
+lives in the HF cache, not in `artifacts/`, so it does **not** arrive with a
+USB copy of the artifacts directory. Skip this step and everything still runs -
+`/chat` just falls back to the template renderer and says so.
+
+Then merge the adapter into the weights:
+
+```bash
+python scripts/08_merge_qa_adapter.py           # ~2 min, writes 16 GB to D:
+```
+
+**Do not skip this.** DoRA's magnitude term needs the norm of the combined
+weight, and PEFT cannot fold that into a 4-bit base - so an unmerged adapter
+recomputes it every token, for 7 projections across 32 layers.
+
+RTX 5070 Ti, 749-token prompt, greedy decoding, **measured after a warmup pass**:
+
+| | TTFT | decode | a 400-token answer |
+|---|---|---|---|
+| 4-bit base + unmerged DoRA | 1.29 s | **1.19 tok/s** | ~5.5 minutes |
+| merged, then quantised to 4-bit | 0.33 s | **24.0 tok/s** | ~17 seconds |
+
+Warm the model before timing it. An un-warmed first call carries ~4 s of CUDA
+setup, which at 64-128 tokens is most of the measurement - it made an early
+reading of this same merged model look like 7.6 tok/s rather than 24.
+
+End to end through `/chat`: 397 s before, 13-18 s after, prose starting ~1 s in
+(the recommender and retrieval run first). `GET /health` says which path is in
+use, and `status()` names the merge script when it sees an unmerged adapter.
+
+The tradeoff: training quantised first and learned the adapter on those
+quantised weights (QDoRA). Merging in bf16 and re-quantising applies that error
+in the opposite order, so the served model is not numerically identical to the
+trained one. The gap is small next to 4-bit error generally. `artifacts/qa-dora/`
+is kept, so delete `artifacts/qa-merged/` to fall back and compare.
+
+## Step 7 - Serve
 
 ```bash
 uvicorn src.api.main:app --reload --port 8000   # http://127.0.0.1:8000/docs
-streamlit run src/ui/app.py                     # http://localhost:8501
+cd frontend && npm install && npm run dev       # http://localhost:3000
+streamlit run src/ui/app.py                     # legacy UI, http://localhost:8501
 ```
 
-**Check readiness first:** `curl http://127.0.0.1:8000/health` reports whether
-the evidence DB and the trained recommender are present.
+**Check readiness first:** `curl http://127.0.0.1:8000/health` reports the
+evidence DB, the trained recommender, and a `qa_model` block whose `detail`
+field names the missing piece when `ready` is false.
 
-**API.** `POST /recommend` runs the full pipeline; `POST /evidence` is retrieval
-only; `GET /evidence/{chunk_id}` returns one chunk with full provenance.
+**API.** `POST /recommend` runs the full pipeline (`"explain": true` adds the
+generated prose); `POST /chat` streams the same as NDJSON for the chat UI;
+`POST /upload` extracts text from a PDF or text note in memory; `POST /evidence`
+is retrieval only; `GET /evidence/{chunk_id}` returns one chunk with provenance.
 
-**UI.** Three tabs. *Recommendation* needs step 3. *Evidence search* works as
-soon as step 0 is done. Each citation expands to show the retrieved chunk, its
-section, relevance, and a link to the original source.
+**Frontend.** `/` chat, `/prescription` upload + report export, `/evidence` RAG
+search with highlighting. It talks to the API on port 8000, so start that first.
 
-**Both are lazy-loading** - the server starts even when the recommender is
-untrained, and the UI degrades to search-only rather than crashing.
+**Everything is lazy-loading** - the server starts with no recommender and no QA
+model, and each piece degrades to the next-best answer rather than crashing.
+
+### If /chat answers but never generates prose
+
+Expected when `health.qa_model.ready` is false; the reason is in `detail`. If it
+reports ready and prose still does not appear, the failure is logged to the
+server console as `[qa] explanation skipped: ...` - almost always CUDA OOM from
+running the 8B alongside the recommender. Set `evidence.embedding_device: cpu`
+(the default) and confirm nothing else is holding VRAM.
 
 ---
 
@@ -262,7 +316,26 @@ into step 4.
 
 ## A note on the current artifacts
 
-`artifacts/` was cleared deliberately. It held a recommender from a 600-row
-smoke test (macro-F1 0.0035) and a QA adapter from an 8-row test with an
-unrelated 135M model. Those numbers measure nothing, and leaving them on disk
-invites mistaking them for results. Steps 3 and 4 regenerate them properly.
+`artifacts/` now holds real output from the two-machine run. Both entries carry
+a caveat worth knowing before quoting either one:
+
+| | what it is | trust it? |
+|---|---|---|
+| `recommender/` | BioLinkBERT-large, 83 conditions, 2,019 drugs | yes - macro-F1 **0.6556** on the committed test split |
+| `recommender_v1_70f1/` | the earlier 90-condition run, kept for comparison | its 0.7015 is over a **different label space**, so it is not comparable |
+| `qa-dora/` | Llama-3-8B QDoRA adapter | **smoke test only** - see below |
+
+`qa-dora/checkpoint-64/trainer_state.json` records `max_steps: 64` at an
+effective batch of 16, i.e. ~512 of the 178,066 available rows, two epochs. That
+is a plumbing check, not a fine-tune. It loads and generates, and the serving
+path around it is correct, but expect roughly stock base-model quality until
+it is retrained:
+
+```bash
+python scripts/04_train_qa_dora.py --budget-hours 14
+```
+
+The v1/v2 recommender numbers cannot be compared directly because commit
+`6dfc569` merged synonymous condition labels between the two runs (90 classes
+-> 83). Comparing them needs a retrain of v1 on the merged labels, not a
+re-scoring of the old checkpoint.

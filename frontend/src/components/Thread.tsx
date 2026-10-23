@@ -8,7 +8,8 @@ import {
 } from "@assistant-ui/react";
 import { ArrowDown, Copy, FileDown, RefreshCw, Send, Square, Stethoscope } from "lucide-react";
 import * as React from "react";
-import { RecommendationCard } from "@/components/RecommendationCard";
+
+import { MarkdownText } from "@/components/MarkdownText";
 import { ReportDocument } from "@/components/ReportDocument";
 import { Button } from "@/components/ui/primitives";
 import { useLatestRecommendation } from "@/lib/runtime";
@@ -22,15 +23,19 @@ const SUGGESTIONS = [
 ];
 
 /**
- * Assistant turn. The backend streams prose *and* a structured payload; when
- * the payload has arrived we render the rich card instead of the raw text,
- * because the card exposes the citations the text can only describe.
+ * Assistant turn - a chat message, and only that.
+ *
+ * The backend streams prose *and* a structured payload. This used to swap in a
+ * full assessment card the moment the payload landed, which turned every reply
+ * into a dashboard: condition, ranked drugs and five evidence panels, whether
+ * or not the person had asked anything clinical. The structured view belongs in
+ * the report document, where it is deliberately opened and can be read as a
+ * record. Here we show the answer.
  */
 function AssistantMessage() {
   const [showReport, setShowReport] = React.useState(false);
-  // The structured payload arrives on the same stream as the prose. Subscribing
-  // to the store keeps this in sync without threading state through the runtime
-  // or depending on version-specific message-state hooks.
+  // Still subscribed, but only to know whether a report can be offered - the
+  // payload no longer decides how the message itself is rendered.
   const data = useLatestRecommendation();
 
   return (
@@ -40,15 +45,11 @@ function AssistantMessage() {
       </div>
 
       <div className="min-w-0 flex-1">
-        {data ? (
-          <RecommendationCard data={data} />
-        ) : (
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[var(--shadow-sm)]">
-            <div className="whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--text)]">
-              <MessagePrimitive.Parts />
-            </div>
-          </div>
-        )}
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[var(--shadow-sm)]">
+          {/* Markdown, not pre-wrap: the citation block is a numbered list and
+              needs to read as one. */}
+          <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
+        </div>
 
         <ActionBarPrimitive.Root
           hideWhenRunning
@@ -65,21 +66,24 @@ function AssistantMessage() {
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </ActionBarPrimitive.Reload>
+          {/* The one way into the structured view: assessment, ranked drugs,
+              full cited chunks with the clinically load-bearing phrases
+              highlighted. Opened on purpose, not pushed into every reply. */}
           {data && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setShowReport(true)}
-              aria-label="Generate report document"
+              aria-label="Open the full report with evidence and citations"
             >
               <FileDown className="h-3.5 w-3.5" />
-              Report
+              Full report
             </Button>
           )}
         </ActionBarPrimitive.Root>
 
         {showReport && data && (
-          <ReportDocument data={data} onClose={() => setShowReport(false)} />
+          <ReportDocument data={data} variant="full" onClose={() => setShowReport(false)} />
         )}
       </div>
     </MessagePrimitive.Root>

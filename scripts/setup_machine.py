@@ -2,6 +2,7 @@
 
     python scripts/setup_machine.py --role recommender   # laptop A
     python scripts/setup_machine.py --role qa            # laptop B
+    python scripts/setup_machine.py --role serve         # after the merge
 
 The two training stages share no files, so they parallelise cleanly:
 
@@ -11,6 +12,11 @@ The two training stages share no files, so they parallelise cleanly:
 This script fetches only the LFS objects that role actually needs, checks the
 GPU, and reports what is missing. Pulling all 581 MB on both machines wastes
 GitHub LFS bandwidth (free tier: 1 GB/month) and time.
+
+`--role serve` needs no training data at all. It checks the pieces the API
+actually loads, including the QA base model - which is the one thing that does
+NOT travel with a USB copy of `artifacts/`, because it lives in the Hugging
+Face cache rather than the repo.
 """
 
 from __future__ import annotations
@@ -51,6 +57,16 @@ ROLES = {
         "mb": 15,
         "command": "python scripts/05_evaluate.py --all",
         "needs_chroma": True,
+    },
+    # Serving needs no training data at all - only the artifacts, the index,
+    # and the QA base model that does NOT arrive with a USB copy of artifacts/.
+    "serve": {
+        "patterns": [],
+        "plain": ["data/processed/conditions.json"],
+        "mb": 0,
+        "command": "uvicorn src.api.main:app --port 8000",
+        "needs_chroma": True,
+        "needs_models": True,
     },
 }
 
@@ -139,6 +155,33 @@ def main() -> int:
             missing.append("data/chroma")
             print("  MISSING  data/chroma - run scripts/00_setup_evidence_db.py")
 
+    if role.get("needs_models"):
+        print("\nmodels")
+        recommender = ROOT / "artifacts" / "recommender" / "pytorch_model.bin"
+        if recommender.exists():
+            print(f"  ok       artifacts/recommender  "
+                  f"{recommender.stat().st_size / 1e9:.2f} GB")
+        else:
+            missing.append("artifacts/recommender")
+            print("  MISSING  artifacts/recommender - train it (script 03) or "
+                  "copy it from the machine that did")
+
+        # The adapter is 170 MB of deltas; its 16 GB base lives in the HF
+        # cache, so copying artifacts/ between machines does not bring it.
+        import yaml
+
+        with open(ROOT / "configs" / "config.yaml", encoding="utf-8") as fh:
+            cfg = yaml.safe_load(fh)
+        sys.path.insert(0, str(ROOT))
+        from src.models.qa import MedicalQA
+
+        qa = MedicalQA(cfg).status()
+        if qa.ready:
+            print(f"  ok       QA model    {qa.detail}")
+        else:
+            # Not added to `missing`: the system serves without it.
+            print(f"  optional QA model    {qa.detail}")
+
     print("\n" + "=" * 62)
     if missing or not gpu_ok:
         print("NOT READY")
@@ -150,7 +193,7 @@ def main() -> int:
         print("  python scripts/02_prepare_data.py --all")
         return 1
 
-    print("READY. Start training with:")
+    print("READY. Next:")
     print(f"  {role['command']}")
     print("=" * 62)
     return 0

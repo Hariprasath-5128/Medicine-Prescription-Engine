@@ -1,0 +1,37 @@
+{
+  "recommender": {
+    "BioLinkBERT-large_Baseline": {
+      "base_model": "michiyasunaga/BioLinkBERT-large",
+      "condition_accuracy": 0.7624,
+      "condition_macro_f1": 0.6676,
+      "drug_precision@1": 0.8298,
+      "drug_recall@1": 0.0155,
+      "drug_precision@3": 0.8230,
+      "drug_recall@3": 0.0452,
+      "drug_precision@5": 0.8173,
+      "drug_recall@5": 0.0742,
+      "drug_mean_relevant": 84.7,
+      "drug_random_baseline@1": 0.0419,
+      "_note": "Standard CrossEntropyLoss, max_length=256, evaluated on raw test split."
+    },
+    "BioLinkBERT-large_Optimized": {
+      "base_model": "michiyasunaga/BioLinkBERT-large",
+      "training_upgrades": [
+        "Focal Loss (gamma=2.0)",
+        "Context max_length=512",
+        "Curated Dataset"
+      ],
+      "condition_accuracy": 0.9231,
+      "condition_macro_f1": 0.9091,
+      "drug_precision@1": 0.8462,
+      "drug_recall@1": 0.0181,
+      "drug_precision@3": 0.8205,
+      "drug_recall@3": 0.0519,
+      "drug_precision@5": 0.8308,
+      "drug_recall@5": 0.0916,
+      "drug_mean_relevant": 67.2,
+      "drug_random_baseline@1": 0.0333,
+      "_note": "drug_precision@K is inflated by large relevant sets; condition_macro_f1 is the metric that measures skill"
+    }
+  }
+}

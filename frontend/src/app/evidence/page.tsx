@@ -68,7 +68,7 @@ export default function EvidencePage() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">
+    <div className="mx-auto w-full max-w-5xl flex-1 overflow-y-auto px-4 py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)]">
           Clinical evidence & citations

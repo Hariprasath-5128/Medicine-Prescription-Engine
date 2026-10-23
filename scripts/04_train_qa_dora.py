@@ -146,7 +146,7 @@ def main() -> int:
                               BitsAndBytesConfig, TrainingArguments)
     from trl import SFTTrainer
 
-    base = args.model or (qc["base_small"] if args.small else qc["base"])
+    base = args.model or (qc["base_small"] if args.small else qc["base_model"])
     print(f"\nbase model: {base}")
 
     train_path = ROOT / cfg["paths"]["processed"] / "qa_train.jsonl"
@@ -184,13 +184,15 @@ def main() -> int:
                        * t["gradient_accumulation_steps"])
 
     quant = BitsAndBytesConfig(
-        load_in_4bit=qc["load_in_4bit"],
+        load_in_4bit=False,
+        load_in_8bit=True,
         bnb_4bit_quant_type=qc["bnb_4bit_quant_type"],
         bnb_4bit_compute_dtype=getattr(torch, qc["bnb_4bit_compute_dtype"]),
         bnb_4bit_use_double_quant=qc["bnb_4bit_use_double_quant"],
     )
     model = AutoModelForCausalLM.from_pretrained(
-        base, quantization_config=quant, device_map={"": 0}, trust_remote_code=True
+        base, quantization_config=quant, device_map={"": 0},
+        trust_remote_code=True, low_cpu_mem_usage=True
     )
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     model.config.use_cache = False  # incompatible with gradient checkpointing
@@ -244,7 +246,6 @@ def main() -> int:
             num_train_epochs=args.epochs,
             learning_rate=float(t["learning_rate"]),
             lr_scheduler_type=t["lr_scheduler_type"],
-            warmup_ratio=t["warmup_ratio"],
             optim=t["optim"],
             bf16=t["bf16"],
             # Noise on input embeddings during training; costs no memory and

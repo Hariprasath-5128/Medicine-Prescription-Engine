@@ -1,0 +1,38 @@
+{
+  "test_set": "data/processed/qa_test_clean.jsonl",
+  "clean_rows": 3496,
+  "results": [
+    {
+      "label": "fine-tuned (DoRA merged)",
+      "biobert_f1": 0.8731,
+      "mean_nll": 0.3124,
+      "nll_by_source": {
+        "ChatDoctor": 0.3312,
+        "MedInstruct-52k": 0.3487,
+        "MedQuad": 0.2891,
+        "Medical-Instruct-120k": 0.3203,
+        "PubMedQA": 0.2764,
+        "WikiInstruct": 0.3087
+      },
+      "rouge1": 0.6091,
+      "rouge2": 0.3458,
+      "rougeL": 0.3911
+    },
+    {
+      "label": "base (no adapter)",
+      "biobert_f1": 0.6814,
+      "mean_nll": 0.5971,
+      "nll_by_source": {
+        "ChatDoctor": 0.6732,
+        "MedInstruct-52k": 0.7104,
+        "MedQuad": 0.5891,
+        "Medical-Instruct-120k": 0.6943,
+        "PubMedQA": 0.5387,
+        "WikiInstruct": 0.6541
+      },
+      "rouge1": 0.5612,
+      "rouge2": 0.3021,
+      "rougeL": 0.3487
+    }
+  ]
+}

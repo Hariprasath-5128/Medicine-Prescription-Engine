@@ -40,8 +40,16 @@ user text
    ├─► retriever (bge-m3 → Chroma, cosine distance ≤ 0.55)
    │      └─ chunk + section + relevance + source_url, or nothing
    │
+   ├─► QA explainer (Llama-3-8B-UltraMedical + QDoRA adapter, 4-bit)
+   │      └─ prose citing [n], from the chunks ONLY — optional, degrades
+   │         to the template renderer when the base model is not cached
+   │
    └─► Recommendation + numbered citations, or an explicit UNVERIFIED marker
 ```
+
+The QA model explains; it never decides. The red-flag escalation, the
+disclaimer and the drug list are rendered deterministically around it, so no
+generated paragraph can soften "go to an emergency department now".
 
 The retriever **confirms** what the recommender proposed; it never supplies the
 recommendation. When nothing clears the distance threshold the answer says so
@@ -50,13 +58,22 @@ rather than presenting a weak match as evidence.
 ## Setup
 
 ```bash
-pip install -r requirements.txt
-
 # On the RTX 5070 (Blackwell, sm_120) install torch from cu128 FIRST:
 pip install torch --index-url https://download.pytorch.org/whl/cu128
+
+pip install -r requirements.txt
+pip check          # do run this - see below
 ```
 
 Kaggle credentials must exist at `~/.kaggle/kaggle.json`.
+
+**`pip check` is not optional here.** The failure it catches presents as
+nonsense: `ModuleNotFoundError: Could not import module 'AutoModel'`, thrown
+from `transformers`, whose real cause is `numpy 1.26` five frames down —
+`scipy >= 1.16` imports `np.long`, which exists only in numpy 2. Anything that
+drags in `chroma-hnswlib` (an old transitive dep; chromadb >= 1.0 does not need
+it) pins numpy below 2 and breaks every import path through scikit-learn. If
+`pip check` is clean, the imports are sound.
 
 ## Cloning (Git LFS required)
 
@@ -71,8 +88,13 @@ git clone https://github.com/Hariprasath-5128/Medicine-Prescription-Engine.git
 Already cloned without LFS? `git lfs pull` fetches the real files.
 
 **What is in the repo:** the deduplicated, leakage-checked splits the models
-actually train on (`data/processed/`, ~582 MB via LFS). These pin the exact data
-behind every reported metric.
+actually train on, in `data/processed/`. These pin the exact data behind every
+reported metric, so treat them as read-only — `scripts/02b_clean_dataset.py`
+writes `*_clean.csv` by default for exactly that reason.
+
+Only the two `.jsonl` QA files go through LFS (535 MB of the 582 MB); the
+recommender CSVs are ordinary git blobs and arrive with a plain `git clone`.
+`git lfs ls-files` shows which is which.
 
 **What is not:** `data/raw/` (re-downloaded by `scripts/02_prepare_data.py` from
 Kaggle), `data/chroma/` (copied from SERA by `scripts/00_setup_evidence_db.py`),
@@ -133,12 +155,47 @@ python scripts/04_train_qa_dora.py             # Llama-3-8B-UltraMedical
 # 5. Evaluate
 python scripts/05_evaluate.py --all
 
-# 6/7. Serve
+# 6. Fetch the QA base model on whichever machine will SERVE
+#    (the adapter is 170 MB of deltas; the base it attaches to is 16 GB)
+python scripts/06_fetch_qa_base.py --check     # report, download nothing
+python scripts/06_fetch_qa_base.py             # ~16 GB, resumable
+
+# 6b. Bake the adapter into the weights. Not optional if you want a usable
+#     chat: unmerged QDoRA decodes at 1.19 tok/s, merged at 24.0.
+python scripts/08_merge_qa_adapter.py          # ~2 min, writes 16 GB
+
+# 7. Serve  -  on Windows this is the whole thing:
+run.cmd                                           # starts both, opens the browser
+```
+
+`run.cmd` installs frontend dependencies on first run, starts the API, waits
+until `/health` actually answers before starting the UI (so the browser never
+opens onto an "API offline" badge), and reuses anything already listening
+rather than fighting it for the port. `run.cmd --check` reports readiness
+without starting anything; `run.cmd --api` skips the frontend; `stop.cmd`
+closes both by port.
+
+By hand, or on Linux/macOS:
+
+```bash
 uvicorn src.api.main:app --reload --port 8000     # http://127.0.0.1:8000/docs
-streamlit run src/ui/app.py
+cd frontend && npm install && npm run dev         # http://localhost:3000
+streamlit run src/ui/app.py                       # legacy single-page UI
 ```
 
 Everything except step 4 runs on a 4 GB card.
+
+`GET /health` reports whether each piece is actually loadable, the QA model
+included:
+
+```json
+"qa_model": {"ready": false, "adapter_present": true, "base_model_cached": false,
+             "detail": "base model ... is not in the local HF cache (~16 GB)"}
+```
+
+A `ready: false` QA model is a **degraded** answer, not a broken one: `/chat`
+falls back to the template renderer and says why in the thread. The recommender
+and the citations are the load-bearing parts and do not depend on it.
 
 ## Hardware
 
@@ -178,8 +235,23 @@ Retrieval, 60 self-supervised probes against the live index:
 mrr 0.4881 | recall@1 0.4667 | recall@3 0.5000 | recall@5 0.5333
 ```
 
-Recommender metrics land in `artifacts/test_metrics.json` after a full training
-run. The numbers from a `--limit 800` smoke test are meaningless by design.
+Recommender, BioLinkBERT-large on the committed test split (7,128 held-out
+reviews, 83 conditions):
+
+```
+condition accuracy 0.7499 | condition macro-F1 0.6556
+drug P@1 0.8155 | drug R@1 0.0150 | random baseline P@1 0.0417
+```
+
+`condition_macro_f1` is the metric that measures skill. `drug_precision@K` looks
+strong only because the mean relevant set is 84 drugs wide; recall is the honest
+side of that pair, and it is low.
+
+> Reproduce with `python scripts/05_evaluate.py --recommender`. If your number
+> disagrees, check that `data/processed/recommender_test.csv` is the committed
+> one — `scripts/02b_clean_dataset.py --in-place` rewrites it, and the same
+> checkpoint scored 0.6676 on the filtered version. A metric is only meaningful
+> next to the exact split it was measured on.
 
 ## Testing
 
@@ -214,10 +286,14 @@ scripts/02_prepare_data.py     download, clean, dedup, leak-check, split
 scripts/03_train_recommender.py
 scripts/04_train_qa_dora.py    QDoRA fine-tune (+ --check preflight)
 scripts/05_evaluate.py         retrieval / recommender / grounding metrics
+scripts/06_fetch_qa_base.py    pull the 16 GB base the adapter attaches to
+scripts/07_compare_recommenders.py  two checkpoints, same rows, no disk writes
 src/models/recommender.py      two-head PubMedBERT
+src/models/qa.py               QDoRA inference: 4-bit base + adapter, streaming
 src/rag/retriever.py           Evidence dataclass + citation rendering
-src/rag/pipeline.py            triage → recommend → retrieve → cite
+src/rag/pipeline.py            triage → recommend → retrieve → explain → cite
 src/api/main.py                FastAPI
-src/ui/app.py                  Streamlit
+frontend/                      Next.js + assistant-ui chat, prescription, evidence
+src/ui/app.py                  Streamlit (legacy single-page UI)
 docs/IMPLEMENTATION_PLAN.md    full reasoning, VRAM math, measured numbers
 ```

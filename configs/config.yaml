@@ -30,14 +30,15 @@ evidence:
 qa_model:
   # Llama-3-8B-UltraMedical beats Meditron-70B on MedQA/MedMCQA/PubMedQA.
   # Meditron-7B is Llama-2-era and scored poorly in independent 2026 evals.
-  base: TsinghuaC3I/Llama-3-8B-UltraMedical
+  base_model: artifacts/base_model_bin
   # Fallback that trains comfortably in 12 GB with headroom to spare.
   base_small: microsoft/Phi-3-mini-4k-instruct
   load_in_4bit: true
+  load_in_8bit: false
   bnb_4bit_quant_type: nf4
   bnb_4bit_compute_dtype: bfloat16
   # Double quantisation saves ~0.4 GB at negligible quality cost.
-  bnb_4bit_use_double_quant: true
+  bnb_4bit_use_double_quant: false
 
   dora:
     use_dora: true          # requires peft >= 0.10
@@ -91,7 +92,7 @@ qa_model:
     logging_steps: 25
     save_strategy: epoch
     # Separate dir so the multi-source adapter is not overwritten.
-    output_dir: artifacts/qa-dora-pubmed
+    output_dir: artifacts/qa-dora
     # 10 h ceiling: 3 epochs on ~10.8k rows should finish in ~6-8 h.
     budget_hours: 10.0
 

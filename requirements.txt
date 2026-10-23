@@ -24,14 +24,22 @@ accelerate>=0.30.0
 bitsandbytes>=0.45.3
 datasets>=2.19.0
 sentencepiece>=0.2.0
+# datasets pins the upper bound itself; stating it here stops a stray
+# `pip install -U` from pulling a newer fsspec that datasets then rejects.
+fsspec[http]<=2026.6.0
 
 # Retrieval
 chromadb>=0.5.0
 sentence-transformers>=3.0.0
+# NOT chroma-hnswlib: chromadb >=1.0 uses its own Rust HNSW. The stale
+# 0.7.x wheel is what pinned numpy below 2 and broke scipy - see below.
 
 # Data
 pandas>=2.0.0
-numpy>=1.24.0
+# >=2.0 is required, not merely preferred: scipy >=1.16 imports np.long, which
+# exists only in numpy 2. With numpy 1.26 every `from transformers import ...`
+# fails at sklearn -> scipy import time, several layers from the real cause.
+numpy>=2.0.0,<2.8
 scikit-learn>=1.3.0
 kaggle>=1.6.0
 pyyaml>=6.0
@@ -40,7 +48,10 @@ pyyaml>=6.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 pydantic>=2.0.0
+python-multipart>=0.0.9   # FastAPI UploadFile on POST /upload
+pypdf>=4.0.0              # PDF note extraction on POST /upload
 streamlit>=1.35.0
+websockets>=12.0.0,<17    # streamlit rejects 17.x; uvicorn is happy with 16
 
 # Evaluation
 rouge-score>=0.1.2

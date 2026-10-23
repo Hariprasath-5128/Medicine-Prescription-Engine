@@ -111,6 +111,26 @@ export function Header() {
                   {health.recommender_trained ? "Model ready" : "Model untrained"}
                 </span>
               </Badge>
+              {/* Neutral, not a warning: no QA model means prose answers are
+                  unavailable, while the assessment and citations are not. The
+                  server's own explanation goes in the tooltip. */}
+              {health.qa_model && (
+                <Badge
+                  tone={health.qa_model.ready ? "success" : "neutral"}
+                  title={health.qa_model.detail}
+                  className="hidden lg:inline-flex"
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      health.qa_model.ready
+                        ? "bg-[var(--success)]"
+                        : "bg-[var(--text-muted)]",
+                    )}
+                  />
+                  {health.qa_model.ready ? "QA model on" : "QA model off"}
+                </Badge>
+              )}
             </>
           ) : (
             <Badge tone="neutral">Checking…</Badge>

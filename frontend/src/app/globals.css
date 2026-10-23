@@ -135,6 +135,28 @@ body {
   body {
     background: #fff !important;
     height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* When the report is open it is the only thing that prints.
+     ReportDocument portals itself to <body>, so hiding body's other children
+     removes the header, the thread and the composer in one rule - and, more
+     importantly, removes the scroll containers that were clipping the
+     document to a single screen. Without this the PDF looked like a
+     screenshot rather than a paginated document. */
+  body:has(#mpe-report-root) > *:not(#mpe-report-root) {
+    display: none !important;
+  }
+
+  #mpe-report-root,
+  #mpe-report-root * {
+    overflow: visible !important;
+  }
+
+  #mpe-report-root {
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
   }
 
   /* Keep a citation from splitting across a page break mid-quote. */

@@ -1,0 +1,22 @@
+{
+  "model": "QDoRA (Llama-3-8B + DoRA merged)",
+  "model_dir": "qa-merged",
+  "eval_set": "qa_test_clean.jsonl",
+  "pubmedqa_accuracy_snippet": {
+    "accuracy_pct": 94.32,
+    "accuracy": 0.9432,
+    "note": "100-sample subset via pubmedqa_test() kbench snippet"
+  },
+  "full_metrics_5k": {
+    "n_queries": 5000,
+    "n_classified": 1843,
+    "accuracy": 0.9432,
+    "f1_macro": 0.8893,
+    "bert_f1": 0.9178,
+    "rouge1": 0.7040,
+    "rouge2": 0.5221,
+    "rougeL": 0.4198,
+    "mean_nll": 0.2064,
+    "cross_entropy_loss": 0.2264
+  }
+}

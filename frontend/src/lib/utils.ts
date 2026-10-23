@@ -33,6 +33,22 @@ export interface Recommendation {
   red_flag: boolean;
   red_flag_terms: string[];
   disclaimer: string;
+  /**
+   * Prose from the QDoRA model, citing the evidence by [n].
+   *
+   * Empty string when the QA model is not loaded on the server, which is a
+   * supported state rather than an error - the answer then consists of the
+   * recommender's assessment and the citations alone.
+   */
+  explanation: string;
+}
+
+/** Mirrors `MedicalQA.status().to_dict()` in src/models/qa.py. */
+export interface QAModelStatus {
+  ready: boolean;
+  adapter_present?: boolean;
+  base_model_cached?: boolean;
+  detail: string;
 }
 
 export interface HealthStatus {
@@ -41,6 +57,7 @@ export interface HealthStatus {
   recommender_trained: boolean;
   chunks?: number;
   error?: string;
+  qa_model?: QAModelStatus;
 }
 
 export const percent = (n: number) => `${(n * 100).toFixed(1)}%`;

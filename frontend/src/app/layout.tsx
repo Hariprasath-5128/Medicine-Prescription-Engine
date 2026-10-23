@@ -19,7 +19,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // Light-only by design - a clinical tool should look the same everywhere.
     <html lang="en" className={`${inter.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col">
+      {/*
+        h-full, not min-h-full. With min-h-full the body grows past the window,
+        so the *page* scrolls and the thread viewport never overflows - and
+        assistant-ui's autoScroll, which scrolls its own viewport element, has
+        nothing to scroll. Streaming replies then ran off the bottom of the
+        screen. overflow-hidden keeps the scroll inside the viewport, where the
+        scroll-to-bottom button also lives. print:h-auto so the report document
+        is not clipped to one screen when printed.
+      */}
+      <body className="flex h-full flex-col overflow-hidden print:h-auto print:overflow-visible">
         <Header />
         <main className="flex min-h-0 flex-1 flex-col">{children}</main>
       </body>

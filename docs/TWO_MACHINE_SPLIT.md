@@ -85,6 +85,28 @@ python scripts/setup_machine.py --role eval
 python scripts/05_evaluate.py --all
 ```
 
+### The base model does not travel with the adapter
+
+`artifacts/qa-dora/` is 170 MB of **DoRA deltas**. They are meaningless without
+`TsinghuaC3I/Llama-3-8B-UltraMedical`, which is 16 GB and lives in the HF cache
+(`~/.cache/huggingface/hub/`), not in `artifacts/`. Laptop B has it because it
+trained there. Laptop A does not.
+
+So if the serving machine is the one that ran the *recommender*, it needs one
+more download before `/chat` can generate anything:
+
+```bash
+python scripts/06_fetch_qa_base.py --check   # says whether it is already cached
+python scripts/06_fetch_qa_base.py           # ~16 GB, resumable
+```
+
+Copying `~/.cache/huggingface/hub/models--TsinghuaC3I--Llama-3-8B-UltraMedical/`
+over USB alongside `artifacts/` works too, and is faster than re-downloading.
+
+Until then the system still runs: `GET /health` reports
+`qa_model.ready: false`, and `/chat` answers from the template renderer with
+the recommender's assessment and real citations.
+
 ## Suggested timeline
 
 | Time | Laptop A | Laptop B |
