@@ -58,14 +58,51 @@ CONDITION_ALIASES = {
 CONDITION_BLOCKLIST = {"Not Listed / Othe"}
 
 
+# Five words removes extremely short fragments while preserving concise reviews.
+MIN_REVIEW_WORDS = 5
+
+# Exclude only clearly service-focused reviews. Mixed reviews are retained
+# whenever they also contain a clinical-treatment signal.
+_SERVICE_ONLY_PATTERN = re.compile(
+    r"\b(?:shipping\s+(?:cost|charge|fee|delay|problem)|"
+    r"delivery\s+(?:cost|charge|fee|delay|problem)|"
+    r"express shipping charge|international banking charges|"
+    r"package (?:never arrived|was lost|was damaged|not received)|"
+    r"parcel (?:never arrived|was lost|not received)|"
+    r"order (?:never arrived|was not received|was delayed)|"
+    r"tracking number|sent to the wrong address|wrong delivery address)\b",
+    re.IGNORECASE,
+)
+_CLINICAL_SIGNAL_PATTERN = re.compile(
+    r"\b(?:symptom|side effects?|pain|nausea|dizz(?:y|iness)|headache|"
+    r"blood pressure|blood sugar|dose|dosage|prescrib\w*|medicat\w*|"
+    r"treatment|condition|improv\w*|worsen\w*|effective|ineffective|"
+    r"worked|works|relief|anxiety|depression|sleep|bleed\w*|rash|fever|"
+    r"vomit\w*|withdrawal|doctor|physician|period|mood|breath)\b",
+    re.IGNORECASE,
+)
+
+
+def _clean_condition(value: str) -> str:
+    """Normalize a condition label without discarding its complete record."""
+    text = html.unescape(str(value))
+    text = re.sub(r"<[^>]*>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _clean_review(text: str) -> str:
-    """Strip the HTML entities and wrapping quotes the UCI export is full of."""
-    text = str(text)
-    for bad, good in (("&#039;", "'"), ("&amp;", "&"), ("&quot;", '"'),
-                      ("&lt;", "<"), ("&gt;", ">"), ("&rsquo;", "'")):
-        text = text.replace(bad, good)
+    """Normalize review text while retaining the review record."""
+    text = html.unescape(str(text))
+    text = re.sub(r"<[^>]*>", " ", text)
     text = text.strip().strip('"').strip()
     return re.sub(r"\s+", " ", text)
+
+
+def _is_service_focused(text: str) -> bool:
+    """Identify service-focused reviews without dropping mixed clinical reviews."""
+    return bool(_SERVICE_ONLY_PATTERN.search(text)) and not bool(
+        _CLINICAL_SIGNAL_PATTERN.search(text)
+    )
 
 
 def fetch_drug_reviews(raw_dir: Path) -> Path:
@@ -102,12 +139,12 @@ def build_recommender_data(cfg: dict) -> None:
     df["review"] = df["review"].map(_clean_review)
     df = df[(df["condition"].str.len() > 0) & (df["review"].str.len() > 0)]
     before = len(df)
-    df = df[df["review"].str.split().str.len() >= MIN_REVIEW_WORDS]
+    df = df[df["review"].str.split().str.len() >= MIN_REVIEW_WORDS].copy()
     print(f"after {MIN_REVIEW_WORDS}-word floor: {len(df):,}  (removed {before - len(df):,})")
 
     before = len(df)
     service_mask = df["review"].map(_is_service_focused)
-    df = df[~service_mask]
+    df = df.loc[~service_mask].copy()
     print(f"after service-focused review filtering: {len(df):,}  (removed {before - len(df):,})")
 
     if rc["drop_duplicate_text"]:
@@ -120,9 +157,9 @@ def build_recommender_data(cfg: dict) -> None:
     before = df["condition"].nunique()
     df["condition"] = df["condition"].replace(CONDITION_ALIASES)
     invalid_scrape_labels = df["condition"].str.contains(
-        r"users found this comment helpful", case=False, na=False
+        r"users found this comment helpful|^\d+\s*$", case=False, na=False
     )
-    df = df[~df["condition"].isin(CONDITION_BLOCKLIST) & ~invalid_scrape_labels]
+    df = df.loc[~df["condition"].isin(CONDITION_BLOCKLIST) & ~invalid_scrape_labels].copy()
     print(f"after merging aliases: {df['condition'].nunique()} conditions "
           f"(from {before}; dropped {sorted(CONDITION_BLOCKLIST)})")
 
