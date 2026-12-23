@@ -21,6 +21,7 @@ which is the same flaw that makes the 50k dataset unusable.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import sys
@@ -93,13 +94,21 @@ def build_recommender_data(cfg: dict) -> None:
     df = pd.read_csv(src)
     print(f"\nloaded {len(df):,} rows")
 
-    df = df.dropna(subset=["condition", "drugName", "review"])
-    # The scrape left rows whose condition is literally "3</span> users found
-    # this comment helpful." - drop that whole class of junk.
-    df = df[~df["condition"].str.contains("</span>", na=False)]
+    df = df.dropna(subset=["condition", "drugName", "review"]).copy()
+    # Repair text fields in place. A malformed fragment is not, by itself, a
+    # reason to discard the complete record; unusable labels are handled by
+    # the normal invalid/rare-class checks below.
+    df["condition"] = df["condition"].map(_clean_condition)
     df["review"] = df["review"].map(_clean_review)
-    df = df[df["review"].str.split().str.len() >= 5]
-    print(f"after cleaning     : {len(df):,}")
+    df = df[(df["condition"].str.len() > 0) & (df["review"].str.len() > 0)]
+    before = len(df)
+    df = df[df["review"].str.split().str.len() >= MIN_REVIEW_WORDS]
+    print(f"after {MIN_REVIEW_WORDS}-word floor: {len(df):,}  (removed {before - len(df):,})")
+
+    before = len(df)
+    service_mask = df["review"].map(_is_service_focused)
+    df = df[~service_mask]
+    print(f"after service-focused review filtering: {len(df):,}  (removed {before - len(df):,})")
 
     if rc["drop_duplicate_text"]:
         before = len(df)
@@ -110,7 +119,10 @@ def build_recommender_data(cfg: dict) -> None:
     # min_condition_count threshold sees the pooled totals.
     before = df["condition"].nunique()
     df["condition"] = df["condition"].replace(CONDITION_ALIASES)
-    df = df[~df["condition"].isin(CONDITION_BLOCKLIST)]
+    invalid_scrape_labels = df["condition"].str.contains(
+        r"users found this comment helpful", case=False, na=False
+    )
+    df = df[~df["condition"].isin(CONDITION_BLOCKLIST) & ~invalid_scrape_labels]
     print(f"after merging aliases: {df['condition'].nunique()} conditions "
           f"(from {before}; dropped {sorted(CONDITION_BLOCKLIST)})")
 
