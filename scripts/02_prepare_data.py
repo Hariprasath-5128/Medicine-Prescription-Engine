@@ -60,6 +60,11 @@ CONDITION_BLOCKLIST = {"Not Listed / Othe"}
 
 # Five words removes extremely short fragments while preserving concise reviews.
 MIN_REVIEW_WORDS = 5
+MIN_NARRATIVE_WORDS = 15
+_LOGISTICS_PATTERN = re.compile(
+    r"\b(?:pharmacy|shipping|website|customer\s+service|billing|delivery|package|parcel|courier|tracking|refund|didn['’]?t\s+work|just\s+started)\b",
+    re.IGNORECASE,
+)
 
 # Exclude only clearly service-focused reviews. Mixed reviews are retained
 # whenever they also contain a clinical-treatment signal.
@@ -138,11 +143,6 @@ def build_recommender_data(cfg: dict) -> None:
     df = df[df["review"].str.split().str.len() >= MIN_REVIEW_WORDS].copy()
     print(f"after {MIN_REVIEW_WORDS}-word floor: {len(df):,}  (removed {before - len(df):,})")
 
-    before = len(df)
-    service_mask = df["review"].map(_is_service_focused)
-    df = df.loc[~service_mask].copy()
-    print(f"after service-focused review filtering: {len(df):,}  (removed {before - len(df):,})")
-
     if rc["drop_duplicate_text"]:
         before = len(df)
         df = df.drop_duplicates(subset=["review"])
@@ -163,6 +163,17 @@ def build_recommender_data(cfg: dict) -> None:
     keep = counts[counts >= rc["min_condition_count"]].index
     df = df[df["condition"].isin(keep)]
     print(f"after rare-class cut: {len(df):,}  ({df['condition'].nunique()} conditions)")
+
+    # Stage 2: Clinical Quality and Narrative Depth Sanitization.
+    stage1_count = len(df)
+    print(f"Stage 1 complete: {stage1_count:,} records")
+    before = len(df)
+    df = df[df["review"].str.split().str.len() >= MIN_NARRATIVE_WORDS].copy()
+    print(f"Stage 2 narrative floor ({MIN_NARRATIVE_WORDS} words): {len(df):,} (removed {before - len(df):,})")
+    before = len(df)
+    logistics_mask = df["review"].str.contains(_LOGISTICS_PATTERN, na=False)
+    df = df.loc[~logistics_mask].copy()
+    print(f"Stage 2 logistics keyword scrubbing: {len(df):,} (removed {before - len(df):,})")
 
     # Stratified split so every condition appears in train and test, and so the
     # test set is a fair sample rather than a handful of dominant classes.
