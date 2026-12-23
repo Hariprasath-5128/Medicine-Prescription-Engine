@@ -64,13 +64,9 @@ MIN_REVIEW_WORDS = 5
 # Exclude only clearly service-focused reviews. Mixed reviews are retained
 # whenever they also contain a clinical-treatment signal.
 _SERVICE_ONLY_PATTERN = re.compile(
-    r"\b(?:shipping\s+(?:cost|charge|fee|delay|problem)|"
-    r"delivery\s+(?:cost|charge|fee|delay|problem)|"
-    r"express shipping charge|international banking charges|"
-    r"package (?:never arrived|was lost|was damaged|not received)|"
-    r"parcel (?:never arrived|was lost|not received)|"
-    r"order (?:never arrived|was not received|was delayed)|"
-    r"tracking number|sent to the wrong address|wrong delivery address)\b",
+    r"\\b(?:ship(?:ped|ping|ment)?|deliver(?:ed|y|ies)?|mail[- ]?order|"
+    r"package|parcel|courier|tracking|dispatch(?:ed)?|postage|"
+    r"billing address|wrong address|shipping charge|delivery fee)\\b",
     re.IGNORECASE,
 )
 _CLINICAL_SIGNAL_PATTERN = re.compile(
