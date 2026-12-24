@@ -182,7 +182,6 @@ class QDoRAExplainer:
         self._tokenizer = tokenizer
         self._model_name = base_name
 
-    @torch.inference_mode() if False else (lambda fn: fn)
     def generate(
         self,
         query: str,
