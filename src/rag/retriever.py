@@ -34,6 +34,7 @@ class Evidence:
     question_focus: str = ""
     umls_semantic_group: str = ""
     source_url: str = ""
+    query_context: str = ""
 
     @property
     def relevance(self) -> float:
@@ -144,6 +145,7 @@ class EvidenceRetriever:
                 question_focus=str(meta.get("question_focus", "")),
                 umls_semantic_group=str(meta.get("umls_semantic_group", "")),
                 source_url=str(meta.get("source_url", "")),
+                query_context=query,
             ))
 
         return RetrievalResult(
@@ -152,13 +154,42 @@ class EvidenceRetriever:
             filtered_all=bool(ids) and not kept,
         )
 
-    def retrieve_for_recommendation(self, condition: str, drug: str) -> RetrievalResult:
-        """Look for evidence about the condition being treated.
+    def retrieve_for_recommendation(
+        self, condition: str, drugs: str | list[str] | tuple[str, ...] = ""
+    ) -> RetrievalResult:
+        """Retrieve condition context and medication-associated passages.
 
-        Deliberately queries the *condition*, not "<drug> for <condition>": the
-        corpus describes diseases, so a drug-shaped query mostly retrieves noise.
+        Each medication is queried alongside the predicted condition. This
+        improves medication-aware matching but does not establish efficacy or
+        patient-specific suitability; the corpus is general health information.
         """
-        return self.retrieve(f"{condition} treatment and management")
+        if isinstance(drugs, str):
+            drug_names = [drugs] if drugs.strip() else []
+        else:
+            drug_names = [name for name in drugs if str(name).strip()]
+
+        queries = [f"{condition} treatment and management"]
+        queries.extend(
+            f"{condition} {drug} medication use treatment"
+            for drug in drug_names
+        )
+
+        merged: dict[str, Evidence] = {}
+        filtered_any = False
+        for query in queries:
+            result = self.retrieve(query)
+            filtered_any = filtered_any or result.filtered_all
+            for item in result.evidence:
+                current = merged.get(item.chunk_id)
+                if current is None or item.distance < current.distance:
+                    merged[item.chunk_id] = item
+
+        ranked = sorted(merged.values(), key=lambda item: item.distance)
+        return RetrievalResult(
+            query=" | ".join(queries),
+            evidence=ranked[: self.top_k],
+            filtered_all=filtered_any and not ranked,
+        )
 
 
 @functools.lru_cache(maxsize=1)
