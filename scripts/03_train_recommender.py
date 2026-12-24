@@ -81,6 +81,7 @@ class ReviewDataset(Dataset):
 
 @torch.no_grad()
 def evaluate(model, loader, device, drugs: list[str], k_values=(1, 3, 5)) -> dict:
+    """Evaluate condition classification and condition-associated drug ranking."""
     model.eval()
     correct = total = 0
     preds, golds = [], []
@@ -106,33 +107,139 @@ def evaluate(model, loader, device, drugs: list[str], k_values=(1, 3, 5)) -> dic
                 continue
             n_relevant.append(len(relevant))
             for k in k_values:
-                topk = set(row.topk(min(k, len(drugs))).indices.cpu().tolist())
-                inter = len(topk & relevant)
-                hits[k].append(inter / k)
-                recalls[k].append(inter / len(relevant))
+                k_eff = min(k, len(drugs))
+                topk = set(row.topk(k_eff).indices.cpu().tolist())
+                intersection = len(topk & relevant)
+                hits[k].append(intersection / k_eff)
+                recalls[k].append(intersection / len(relevant))
 
     from sklearn.metrics import f1_score
 
+    # Use the complete label space for macro-F1 so the definition is explicit
+    # and identical for every encoder evaluated on this split.
+    all_condition_labels = list(range(model.condition_head.out_features))
     metrics = {
         "condition_accuracy": round(correct / max(total, 1), 4),
-        "condition_macro_f1": round(f1_score(golds, preds, average="macro",
-                                             zero_division=0), 4),
+        "condition_macro_f1": round(
+            f1_score(golds, preds, labels=all_condition_labels,
+                     average="macro", zero_division=0), 4
+        ),
+        "condition_weighted_f1": round(
+            f1_score(golds, preds, labels=all_condition_labels,
+                     average="weighted", zero_division=0), 4
+        ),
     }
     for k in k_values:
-        metrics[f"drug_precision@{k}"] = round(float(np.mean(hits[k])), 4) if hits[k] else 0.0
-        metrics[f"drug_recall@{k}"] = round(float(np.mean(recalls[k])), 4) if recalls[k] else 0.0
+        metrics[f"drug_precision@{k}"] = (
+            round(float(np.mean(hits[k])), 4) if hits[k] else 0.0
+        )
+        metrics[f"drug_recall@{k}"] = (
+            round(float(np.mean(recalls[k])), 4) if recalls[k] else 0.0
+        )
 
-    # Drug Precision@K is a weak metric here and must be read with care: the
-    # average test row has ~78 of 2,044 drugs marked relevant (up to 180 for
-    # "Pain"), because relevance is the condition->drug lookup table. A trivial
-    # baseline - oracle condition + most popular drug - scores 1.00 @1, i.e.
-    # BETTER than any trained model. Report the honest signal alongside it.
-    metrics["drug_mean_relevant"] = round(float(np.mean(n_relevant)), 1) if n_relevant else 0.0
-    metrics["drug_random_baseline@1"] = round(
-        float(np.mean(n_relevant)) / max(len(drugs), 1), 4) if n_relevant else 0.0
-    metrics["_note"] = ("drug_precision@K is inflated by large relevant sets; "
-                        "condition_macro_f1 is the metric that measures skill")
+    metrics["drug_mean_relevant"] = (
+        round(float(np.mean(n_relevant)), 1) if n_relevant else 0.0
+    )
+    metrics["drug_candidate_count"] = len(drugs)
+    metrics["_note"] = (
+        "Drug relevance is the set of medications associated with each "
+        "condition in the training split. Interpret drug Precision@K and "
+        "Recall@K as condition-to-drug ranking metrics, not as proof of "
+        "clinical efficacy or patient-specific prescription correctness."
+    )
     return metrics
+
+
+def evaluate_random_baseline(
+    loader,
+    n_conditions: int,
+    drugs: list[str],
+    k_values=(1, 3, 5),
+    n_trials: int = 20,
+    seed: int = 42,
+) -> dict:
+    """Estimate a uniform-random baseline on exactly the same held-out rows.
+
+    Condition labels are sampled uniformly from the class space. Drug rankings
+    are generated as random permutations of the candidate-drug space. Results
+    are averaged over n_trials deterministic trials.
+    """
+    from sklearn.metrics import f1_score
+
+    if n_trials < 1:
+        raise ValueError("n_trials must be at least 1")
+    if n_conditions < 1 or not drugs:
+        raise ValueError("The condition and drug label spaces must be non-empty")
+
+    n_drugs = len(drugs)
+    all_condition_labels = list(range(n_conditions))
+    max_k = min(max(k_values), n_drugs)
+    trial_results = []
+
+    for trial in range(n_trials):
+        rng = np.random.default_rng(seed + trial)
+        golds, condition_preds = [], []
+        precision = {k: [] for k in k_values}
+        recall = {k: [] for k in k_values}
+
+        for batch in loader:
+            gold = batch["condition_labels"].cpu().numpy()
+            condition_preds.extend(
+                rng.integers(0, n_conditions, size=len(gold)).tolist()
+            )
+            golds.extend(gold.tolist())
+
+            drug_targets = batch["drug_labels"].cpu().numpy()
+            for truth_row in drug_targets:
+                relevant = np.flatnonzero(truth_row > 0.5)
+                if relevant.size == 0:
+                    continue
+
+                # The first max_k entries are the random top-ranked drugs.
+                random_order = rng.choice(n_drugs, size=max_k, replace=False)
+                for k in k_values:
+                    k_eff = min(k, n_drugs)
+                    selected = random_order[:k_eff]
+                    intersection = int(np.isin(selected, relevant).sum())
+                    precision[k].append(intersection / k_eff)
+                    recall[k].append(intersection / relevant.size)
+
+        if not golds:
+            return {}
+
+        result = {
+            "condition_accuracy": round(
+                float(np.mean(np.asarray(golds) == np.asarray(condition_preds))), 6
+            ),
+            "condition_macro_f1": float(
+                f1_score(golds, condition_preds, labels=all_condition_labels,
+                         average="macro", zero_division=0)
+            ),
+            "condition_weighted_f1": float(
+                f1_score(golds, condition_preds, labels=all_condition_labels,
+                         average="weighted", zero_division=0)
+            ),
+        }
+        for k in k_values:
+            result[f"drug_precision@{k}"] = (
+                float(np.mean(precision[k])) if precision[k] else 0.0
+            )
+            result[f"drug_recall@{k}"] = (
+                float(np.mean(recall[k])) if recall[k] else 0.0
+            )
+        trial_results.append(result)
+
+    metric_names = list(trial_results[0].keys())
+    averaged = {
+        name: round(
+            float(np.mean([trial[name] for trial in trial_results])), 4
+        )
+        for name in metric_names
+    }
+    averaged["n_trials"] = n_trials
+    averaged["seed"] = seed
+    averaged["baseline_type"] = "uniform random condition prediction and drug ranking"
+    return averaged
 
 
 def main() -> int:
@@ -322,6 +429,11 @@ def main() -> int:
 
     print("\nfinal test-set evaluation (no text shared with train):")
     test_metrics = evaluate(model, test_loader, device, drugs)
+    random_metrics = evaluate_random_baseline(
+        test_loader, len(conditions), drugs, k_values=(1, 3, 5),
+        n_trials=20, seed=42,
+    )
+    test_metrics["random_baseline"] = random_metrics
     for key, value in test_metrics.items():
         print(f"  {key:24}: {value}")
     (out_dir / "test_metrics.json").write_text(json.dumps(test_metrics, indent=2),
