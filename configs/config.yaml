@@ -71,6 +71,13 @@ qa_model:
     max_rows: 0
     val_fraction: 0.02
 
+  inference:
+    max_input_tokens: 2048
+    max_new_tokens: 384
+    do_sample: false
+    repetition_penalty: 1.05
+    device_map: auto
+
   train:
     # 8B QLoRA at seq 2048 peaks at 14-15 GB and OOMs a 12 GB card.
     # 1024 with batch 1 + accumulation 16 keeps peak near 9-10 GB.
