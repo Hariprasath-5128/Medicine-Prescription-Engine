@@ -427,7 +427,18 @@ def main() -> int:
                 print(f"  no val gain for {stale} epochs - early stopping")
                 break
 
-    print("\nfinal test-set evaluation (no text shared with train):")
+    # Evaluate the checkpoint selected by validation Macro-F1, not merely
+    # the weights remaining in memory after the final epoch.
+    best_checkpoint = out_dir / "pytorch_model.bin"
+    if not best_checkpoint.exists():
+        raise FileNotFoundError(
+            f"Best checkpoint was not saved at {best_checkpoint}; "
+            "training may have failed before validation."
+        )
+    best_state = torch.load(best_checkpoint, map_location=device)
+    model.load_state_dict(best_state)
+
+    print("\nfinal test-set evaluation (best validation checkpoint; no text shared with train):")
     test_metrics = evaluate(model, test_loader, device, drugs)
     random_metrics = evaluate_random_baseline(
         test_loader, len(conditions), drugs, k_values=(1, 3, 5),
