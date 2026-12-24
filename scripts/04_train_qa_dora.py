@@ -179,6 +179,20 @@ def main() -> int:
 
     dataset = Dataset.from_list([{"text": to_text(r)} for r in rows])
 
+    # Use the held-out validation questions created by scripts/02_prepare_data.py.
+    # This makes the training/validation split operational rather than merely
+    # writing an unused validation file.
+    val_path = ROOT / cfg["paths"]["processed"] / "qa_val.jsonl"
+    if not val_path.exists():
+        sys.exit("missing QA validation data - run scripts/02_prepare_data.py --qa")
+    with open(val_path, encoding="utf-8") as fh:
+        val_rows = [json.loads(line) for line in fh if line.strip()]
+    eval_dataset = Dataset.from_list([{"text": to_text(r)} for r in val_rows])
+    if args.limit:
+        eval_dataset = eval_dataset.select(
+            range(min(len(eval_dataset), max(1, args.limit // 20)))
+        )
+
     t = qc["train"]
     effective_batch = (t["per_device_train_batch_size"]
                        * t["gradient_accumulation_steps"])
@@ -236,8 +250,14 @@ def main() -> int:
     trainer = SFTTrainer(
         model=model,
         train_dataset=dataset,
+        eval_dataset=eval_dataset,
         args=TrainingArguments(
             output_dir=str(ROOT / t["output_dir"]),
+            evaluation_strategy="epoch",
+            save_total_limit=2,
+            load_best_model_at_end=True,
+            metric_for_best_model="eval_loss",
+            greater_is_better=False,
             per_device_train_batch_size=t["per_device_train_batch_size"],
             gradient_accumulation_steps=t["gradient_accumulation_steps"],
             gradient_checkpointing=t["gradient_checkpointing"],
@@ -257,7 +277,9 @@ def main() -> int:
     )
     trainer.train()
     trainer.save_model(str(ROOT / t["output_dir"]))
+    tokenizer.save_pretrained(str(ROOT / t["output_dir"]))
     print(f"\nadapter saved to {ROOT / t['output_dir']}")
+    print("validation loss:", trainer.evaluate())
     print(f"peak VRAM: {torch.cuda.max_memory_allocated() / 1e9:.2f} GB")
     return 0
 
