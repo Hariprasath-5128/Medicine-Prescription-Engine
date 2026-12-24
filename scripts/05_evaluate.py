@@ -147,10 +147,17 @@ def evaluate_recommender(cfg: dict) -> dict:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = DrugRecommender(meta["encoder"], len(conditions), len(drugs))
-    model.load_state_dict(torch.load(out_dir / "pytorch_model.bin", map_location="cpu"))
+    state = torch.load(out_dir / "pytorch_model.bin", map_location="cpu")
+    # class_weights is a training-only buffer and is not registered at inference.
+    state.pop("class_weights", None)
+    model.load_state_dict(state)
     model.to(device)
 
     metrics = train_mod.evaluate(model, loader, device, drugs)
+    metrics["random_baseline"] = train_mod.evaluate_random_baseline(
+        loader, len(conditions), drugs, k_values=(1, 3, 5),
+        n_trials=20, seed=42,
+    )
     print(f"recommender: {metrics}")
     return metrics
 
