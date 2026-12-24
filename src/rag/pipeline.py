@@ -43,6 +43,10 @@ class Recommendation:
     red_flag: bool = False
     red_flag_terms: list[str] = field(default_factory=list)
     disclaimer: str = ""
+    explanation: str = ""
+    explanation_status: str = "not_requested"
+    explanation_model: str = ""
+    explanation_citations: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -56,6 +60,10 @@ class Recommendation:
             "red_flag": self.red_flag,
             "red_flag_terms": self.red_flag_terms,
             "disclaimer": self.disclaimer,
+            "explanation": self.explanation,
+            "explanation_status": self.explanation_status,
+            "explanation_model": self.explanation_model,
+            "explanation_citations": self.explanation_citations,
         }
 
     def render(self) -> str:
@@ -91,6 +99,11 @@ class Recommendation:
             lines.append("  No chunk in the indexed corpus passed the relevance "
                          "threshold, so this suggestion is UNVERIFIED.")
 
+        if self.explanation:
+            lines += ["", "Evidence-conditioned explanation:", self.explanation]
+        elif self.explanation_status not in ("not_requested", "adapter_missing"):
+            lines += ["", f"Explanation status: {self.explanation_status}"]
+
         lines += ["", "-" * 70, self.disclaimer]
         return "\n".join(lines)
 
@@ -101,6 +114,7 @@ class PrescriptionPipeline:
         self.safety = self.cfg["safety"]
         self.retriever = EvidenceRetriever(self.cfg)
         self._recommender = None
+        self._explainer = None
         if load_recommender:
             self._load_recommender()
 
@@ -121,12 +135,51 @@ class PrescriptionPipeline:
         low = text.lower()
         return [t for t in self.safety["red_flag_terms"] if t in low]
 
-    def run(self, query: str, top_k_drugs: int = 5) -> Recommendation:
+    @property
+    def explainer(self):
+        if self._explainer is None:
+            from src.rag.explainer import QDoRAExplainer
+            self._explainer = QDoRAExplainer(self.cfg)
+        return self._explainer
+
+    def run(
+        self,
+        query: str,
+        top_k_drugs: int = 5,
+        generate_explanation: bool = True,
+    ) -> Recommendation:
         flags = self.check_red_flags(query)
         pred = self.recommender.predict(query, top_k_drugs=top_k_drugs)
         retrieved = self.retriever.retrieve_for_recommendation(
-            pred.condition, pred.drugs[0][0] if pred.drugs else ""
+            pred.condition, [name for name, _ in pred.drugs]
         )
+
+        explanation = ""
+        explanation_status = "not_requested"
+        explanation_model = ""
+        explanation_citations: list[int] = []
+        if generate_explanation:
+            if not retrieved.is_grounded:
+                explanation_status = "unverified_no_accepted_evidence"
+            elif not self.explainer.is_available:
+                explanation_status = "adapter_missing"
+            else:
+                try:
+                    generated = self.explainer.generate(
+                        query=query,
+                        condition=pred.condition,
+                        condition_confidence=pred.condition_confidence,
+                        alternatives=pred.alternatives,
+                        drugs=pred.drugs,
+                        evidence=retrieved.evidence,
+                    )
+                    explanation = generated.text
+                    explanation_status = "generated"
+                    explanation_model = generated.model_name
+                    explanation_citations = generated.citations
+                except Exception as exc:
+                    explanation_status = f"generation_failed:{type(exc).__name__}"
+
         return Recommendation(
             query=query,
             condition=pred.condition,
@@ -138,7 +191,12 @@ class PrescriptionPipeline:
             red_flag=bool(flags),
             red_flag_terms=flags,
             disclaimer=self.safety["disclaimer"].strip(),
+            explanation=explanation,
+            explanation_status=explanation_status,
+            explanation_model=explanation_model,
+            explanation_citations=explanation_citations,
         )
+
 
 
 def _load_config() -> dict:
